@@ -16,49 +16,119 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Install web dependencies & build dist
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
-      - name: Add Capacitor Android project
+      - name: Add Capacitor 7 Android project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-          cp android-native/capacitor.config.ts ./capacitor.config.ts
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.nexusos.launcher",
+            "appName": "NEXUS OS",
+            "webDir": "dist",
+            "android": {
+              "allowMixedContent": false,
+              "backgroundColor": "#0b1220",
+              "webContentsDebuggingEnabled": false
+            },
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+          rm -f capacitor.config.ts
           if [ ! -d "android" ]; then
             npx cap add android
           fi
 
-      - name: Install native NEXUS OS Kotlin launcher files & DocumentFile dependency
+      - name: Install Kotlin launcher files & configure Gradle for Kotlin + DocumentFile
         run: |
           PKG_DIR="android/app/src/main/java/com/nexusos/launcher"
           mkdir -p "$PKG_DIR"
+          rm -f "$PKG_DIR/MainActivity.java"
           cp android-native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android-native/MainActivity.kt "$PKG_DIR/MainActivity.kt"
           cp android-native/NexusLauncherPlugin.kt "$PKG_DIR/NexusLauncherPlugin.kt"
           cp android-native/NexusNotificationListener.kt "$PKG_DIR/NexusNotificationListener.kt"
-          GRADLE_FILE="android/app/build.gradle"
-          if [ -f "$GRADLE_FILE" ] && ! grep -q "androidx.documentfile:documentfile" "$GRADLE_FILE"; then
-            sed -i '/dependencies {/a\    implementation("androidx.documentfile:documentfile:1.0.1")' "$GRADLE_FILE"
-          fi
+
+          python3 - << 'PY'
+          from pathlib import Path
+
+          # 1. Add Kotlin Gradle plugin to root android/build.gradle
+          root_gradle = Path("android/build.gradle")
+          text = root_gradle.read_text()
+          if "kotlin-gradle-plugin" not in text:
+              target = "dependencies {"
+              idx = text.find(target)
+              if idx != -1:
+                  insert_at = idx + len(target)
+                  text = (
+                      text[:insert_at]
+                      + "\n        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21'"
+                      + text[insert_at:]
+                  )
+              root_gradle.write_text(text)
+
+          # 2. Configure kotlin-android, Java 21, and DocumentFile in android/app/build.gradle
+          app_gradle = Path("android/app/build.gradle")
+          atext = app_gradle.read_text()
+
+          if "kotlin-android" not in atext:
+              atext = atext.replace(
+                  "apply plugin: 'com.android.application'",
+                  "apply plugin: 'com.android.application'\napply plugin: 'kotlin-android'",
+                  1,
+              )
+
+          if "androidx.documentfile:documentfile" not in atext:
+              dep_target = "dependencies {"
+              didx = atext.find(dep_target)
+              if didx != -1:
+                  d_insert = didx + len(dep_target)
+                  atext = (
+                      atext[:d_insert]
+                      + '\n    implementation "androidx.documentfile:documentfile:1.0.1"'
+                      + atext[d_insert:]
+                  )
+
+          if "kotlinOptions" not in atext:
+              atext += """
+
+          android {
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_21
+                  targetCompatibility JavaVersion.VERSION_21
+              }
+              kotlinOptions {
+                  jvmTarget = '21'
+              }
+          }
+          """
+
+          app_gradle.write_text(atext)
+          PY
+
           npx cap sync android
 
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
