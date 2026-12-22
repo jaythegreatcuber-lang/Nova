@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS OS",
+  "description": "A Windows 11-inspired desktop launcher and multitasking workspace engineered for Android tablets like the Galaxy Tab A7 Lite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
