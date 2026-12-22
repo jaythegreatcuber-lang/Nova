@@ -27,6 +27,7 @@ import {
   normalizeDesktopItems,
 } from './desktop';
 import { extractYouTubeVideoId, isLikelyFrameBlocked, parseBrowserInput } from './browser';
+import { subscribeAndroidNotifications } from './androidBridge';
 import type { DesktopItem, FileNode } from '../types/os';
 
 test('snap layouts compute accurate halves and quarters', () => {
@@ -186,4 +187,87 @@ test('browser parser handles youtube links, embeds, and frame-blocked domains', 
 
   assert.equal(isLikelyFrameBlocked('https://www.youtube.com'), true);
   assert.equal(isLikelyFrameBlocked('https://en.wikipedia.org/wiki/Main_Page'), false);
+});
+
+test('androidBridge subscribeAndroidNotifications handles sync, async, and throwing Capacitor handles', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  try {
+    let removedCount = 0;
+    const listeners: Record<string, (data: Record<string, unknown>) => void> = {};
+
+    // Case 1: Capacitor 7 raw proxy returns synchronous { remove } object (NOT a Promise)
+    (globalThis as { window?: unknown }).window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          NexusLauncher: {
+            addListener: (event: string, fn: (data: Record<string, unknown>) => void) => {
+              listeners[event] = fn;
+              return {
+                remove: () => {
+                  removedCount += 1;
+                },
+              };
+            },
+          },
+        },
+      },
+    };
+
+    const posted: string[] = [];
+    const removed: string[] = [];
+    const unsub1 = subscribeAndroidNotifications(
+      (n) => posted.push(n.title),
+      (id) => removed.push(id)
+    );
+    listeners.notificationPosted?.({ id: 'n1', title: 'Hello Tab', body: 'World', timestamp: 123 });
+    listeners.notificationRemoved?.({ id: 'n1' });
+    await Promise.resolve();
+    unsub1();
+    assert.deepEqual(posted, ['Hello Tab']);
+    assert.deepEqual(removed, ['n1']);
+    assert.equal(removedCount, 2);
+
+    // Case 2: Promise-wrapped handle
+    (globalThis as { window?: unknown }).window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          NexusLauncher: {
+            addListener: async () => ({
+              remove: async () => {
+                removedCount += 1;
+              },
+            }),
+          },
+        },
+      },
+    };
+    const unsub2 = subscribeAndroidNotifications(() => {}, () => {});
+    await new Promise((r) => setTimeout(r, 10));
+    unsub2();
+    assert.equal(removedCount, 4);
+
+    // Case 3: Throwing addListener must never crash app boot
+    (globalThis as { window?: unknown }).window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          NexusLauncher: {
+            addListener: () => {
+              throw new Error('Bridge unavailable');
+            },
+          },
+        },
+      },
+    };
+    const unsub3 = subscribeAndroidNotifications(() => {}, () => {});
+    assert.doesNotThrow(() => unsub3());
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

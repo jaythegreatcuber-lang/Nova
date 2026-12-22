@@ -1,7 +1,7 @@
 import type { AndroidAppEntry, NativeLiveMetrics, OSNotification, SafEntry, SnapZone } from '../types/os';
 
 interface NativeListenerHandle {
-  remove: () => Promise<void>;
+  remove?: () => Promise<void> | void;
 }
 
 interface NativeNexusPlugin {
@@ -37,7 +37,7 @@ interface NativeNexusPlugin {
   addListener?: (
     eventName: 'notificationPosted' | 'notificationRemoved',
     listenerFunc: (data: Record<string, unknown>) => void
-  ) => Promise<NativeListenerHandle>;
+  ) => Promise<NativeListenerHandle> | NativeListenerHandle;
 }
 
 declare global {
@@ -205,47 +205,63 @@ export function subscribeAndroidNotifications(
   onRemoved: (id: string) => void
 ): () => void {
   const plugin = getPlugin();
-  if (!plugin?.addListener) return () => {};
+  if (!plugin || typeof plugin.addListener !== 'function') return () => {};
 
   const handles: NativeListenerHandle[] = [];
   let disposed = false;
 
-  plugin
-    .addListener('notificationPosted', (data) => {
-      if (disposed) return;
-      const id = String(data.id ?? `android-${Date.now()}`);
-      const title = String(data.title ?? 'Android Notification');
-      const body = String(data.body ?? '');
-      const timestamp = Number(data.timestamp ?? Date.now());
-      onPosted({
-        id,
-        title,
-        body,
-        timestamp,
-        source: 'android',
-      });
-    })
-    .then((h) => {
-      if (disposed) h.remove().catch(() => {});
-      else handles.push(h);
-    })
-    .catch(() => {});
+  const safeRemove = (handle?: NativeListenerHandle | null) => {
+    if (!handle || typeof handle.remove !== 'function') return;
+    try {
+      Promise.resolve(handle.remove()).catch(() => {});
+    } catch {
+      // Ignore cleanup failures on detached WebView
+    }
+  };
 
-  plugin
-    .addListener('notificationRemoved', (data) => {
-      if (disposed) return;
-      const id = data.id ? String(data.id) : '';
-      if (id) onRemoved(id);
-    })
-    .then((h) => {
-      if (disposed) h.remove().catch(() => {});
-      else handles.push(h);
-    })
-    .catch(() => {});
+  const register = (
+    eventName: 'notificationPosted' | 'notificationRemoved',
+    handler: (data: Record<string, unknown>) => void
+  ) => {
+    try {
+      const maybePromise = plugin.addListener?.(eventName, (data) => {
+        if (disposed) return;
+        handler(data ?? {});
+      });
+      Promise.resolve(maybePromise)
+        .then((h) => {
+          if (!h) return;
+          if (disposed) safeRemove(h);
+          else handles.push(h);
+        })
+        .catch(() => {});
+    } catch {
+      // Never let a native bridge error unmount the React tree
+    }
+  };
+
+  register('notificationPosted', (data) => {
+    const id = String(data.id ?? `android-${Date.now()}`);
+    const title = String(data.title ?? 'Android Notification');
+    const body = String(data.body ?? '');
+    const timestamp = Number(data.timestamp ?? Date.now());
+    onPosted({
+      id,
+      title,
+      body,
+      timestamp,
+      source: 'android',
+    });
+  });
+
+  register('notificationRemoved', (data) => {
+    const id = data.id ? String(data.id) : '';
+    if (id) onRemoved(id);
+  });
 
   return () => {
     disposed = true;
-    handles.forEach((h) => h.remove().catch(() => {}));
+    handles.forEach((h) => safeRemove(h));
   };
 }
 
@@ -263,8 +279,12 @@ export async function dismissAndroidNotification(id: string): Promise<void> {
 export async function openNotificationAccessSettings(): Promise<string> {
   const plugin = getPlugin();
   if (plugin?.openNotificationAccessSettings) {
-    await plugin.openNotificationAccessSettings();
-    return 'Opened Android Notification Access settings.';
+    try {
+      await plugin.openNotificationAccessSettings();
+      return 'Opened Android Notification Access settings.';
+    } catch {
+      return 'Unable to open Notification Access settings on this device.';
+    }
   }
   return 'Enable Notification Access in Android Settings after installing the APK from /android-native/.';
 }
@@ -272,8 +292,12 @@ export async function openNotificationAccessSettings(): Promise<string> {
 export async function openAndroidSystemSettings(action: string): Promise<string> {
   const plugin = getPlugin();
   if (plugin?.openSystemSettings) {
-    await plugin.openSystemSettings({ action });
-    return `Opened Android settings intent: ${action}`;
+    try {
+      await plugin.openSystemSettings({ action });
+      return `Opened Android settings intent: ${action}`;
+    } catch {
+      return `Unable to open Android settings intent: ${action}`;
+    }
   }
   return `Native intent "${action}" is ready in /android-native/NexusLauncherPlugin.kt (requires APK runtime).`;
 }
@@ -294,8 +318,12 @@ export async function openExternalUrl(url: string): Promise<boolean> {
 export async function requestDefaultHomeLauncher(): Promise<string> {
   const plugin = getPlugin();
   if (plugin?.openDefaultLauncherSettings) {
-    await plugin.openDefaultLauncherSettings();
-    return 'Opened Android Default Home App picker.';
+    try {
+      await plugin.openDefaultLauncherSettings();
+      return 'Opened Android Default Home App picker.';
+    } catch {
+      return 'Open Android Settings → Apps → Default apps → Home app to select NEXUS OS.';
+    }
   }
   return 'Install the NEXUS OS APK (built from /android-native/) to register as your default Android Home launcher.';
 }

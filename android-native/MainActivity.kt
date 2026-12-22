@@ -9,7 +9,11 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(NexusLauncherPlugin::class.java)
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        bridge?.webView?.settings?.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+        }
     }
 
     override fun onBackPressed() {

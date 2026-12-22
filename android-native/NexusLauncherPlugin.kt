@@ -166,7 +166,11 @@ class NexusLauncherPlugin : Plugin() {
             })
             obj.put("supportsMultiWindow", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
             obj.put("supportsFreeform", pm.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT))
-            obj.put("iconBase64", drawableToBase64(ri.loadIcon(pm)))
+            try {
+                obj.put("iconBase64", drawableToBase64(ri.loadIcon(pm)))
+            } catch (_: Throwable) {
+                // Skip icon if OEM drawable fails to rasterize; UI falls back to colored initials badge
+            }
             obj.put("installed", true)
             list.put(obj)
         }
